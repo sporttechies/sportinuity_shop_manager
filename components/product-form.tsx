@@ -1,15 +1,16 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { Category, Product, ProductInput } from "@/lib/api";
+import type { Category, Product, ProductInput, Vendor } from "@/lib/api";
 import { CURRENCIES } from "@/lib/format";
 import { ErrorNote, areaCls, errMsg, inputCls, primaryBtn } from "./modal";
 
 export function ProductForm({
-  product, categories, submitLabel, onSubmit,
+  product, categories, vendors, submitLabel, onSubmit,
 }: {
   product?: Product;
   categories: Category[];
+  vendors?: Vendor[];
   submitLabel: string;
   onSubmit: (b: ProductInput) => Promise<void>;
 }) {
@@ -26,6 +27,7 @@ export function ProductForm({
       await onSubmit({
         name: String(f.get("name") || "").trim(),
         categoryId: s("categoryId"),
+        ...(vendors ? { vendorId: s("vendorId") } : {}),
         summary: s("summary"),
         description: s("description"),
         brand: s("brand"),
@@ -50,6 +52,14 @@ export function ProductForm({
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.active ? "" : " (hidden)"}</option>)}
           </select>
         </label>
+        {vendors && (
+          <label className="block text-sm font-semibold">Seller
+            <select name="vendorId" defaultValue={product?.vendorId ?? ""} className={inputCls}>
+              <option value="">Sportinuity (our own item)</option>
+              {vendors.filter((v) => v.status === "approved" || v.id === product?.vendorId).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          </label>
+        )}
         <label className="block text-sm font-semibold">Brand<input name="brand" maxLength={80} defaultValue={product?.brand ?? ""} className={inputCls} /></label>
         <label className="block text-sm font-semibold">Currency
           <select name="currency" defaultValue={product?.currency ?? "KES"} className={inputCls}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>

@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
-import { ApiError, shopApi, type Category, type Product, type ProductStatus, type Variant } from "@/lib/api";
+import { ApiError, shopApi, type Category, type Product, type ProductStatus, type Variant, type Vendor } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
-import { ErrorNote, Notice, dangerBtn, errMsg, ghostBtn, primaryBtn } from "@/components/modal";
+import { ErrorNote, Modal, Notice, areaCls, dangerBtn, errMsg, ghostBtn, primaryBtn } from "@/components/modal";
 import { ProductForm } from "@/components/product-form";
 import { ImagesPanel } from "@/components/images-panel";
 import { StockModal, VariantModal } from "@/components/variant-forms";
@@ -23,10 +23,14 @@ export default function ProductPage() {
   const [editing, setEditing] = useState(false);
   const [variantModal, setVariantModal] = useState<{ variant?: Variant } | null>(null);
   const [stockFor, setStockFor] = useState<Variant | null>(null);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [sendBack, setSendBack] = useState(false);
+  const [backNote, setBackNote] = useState("");
 
   useEffect(() => {
     shopApi.product(id).then(setP).catch((e) => (e instanceof ApiError && [400, 404].includes(e.status) ? setMissing(true) : setError(errMsg(e))));
     shopApi.categories().then(setCategories).catch(() => {});
+    shopApi.vendors().then((r) => setVendors(r.data)).catch(() => {});
   }, [id]);
 
   if (missing) return <p className="rounded-2xl border border-slate-200 bg-white p-6">Product not found. <Link href="/products" className="font-semibold text-[#007cc2] hover:underline">Back to products</Link></p>;
@@ -43,7 +47,7 @@ export default function ProductPage() {
     }
   }
   const product = p;
-  const setStatus = (s: ProductStatus, msg: string) => act(() => shopApi.setStatus(product.id, s), msg);
+  const setStatus = (s: Exclude<ProductStatus, "pending_review">, msg: string, note?: string | null) => act(() => shopApi.setStatus(product.id, s, note), msg);
 
   async function remove() {
     if (!confirm(`Delete "${product.name}" permanently?`)) return;
@@ -61,10 +65,11 @@ export default function ProductPage() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3"><h2 className="text-2xl font-bold">{product.name}</h2><ProductStatusBadge status={product.status} /></div>
-          <p className="mt-1 text-sm text-slate-500">{product.categoryName ?? "No category"}{product.brand ? ` · ${product.brand}` : ""} · {product.currency}</p>
+          <p className="mt-1 text-sm text-slate-500">{product.categoryName ?? "No category"}{product.brand ? ` · ${product.brand}` : ""} · {product.currency}{product.vendorName ? <> · Sold by <Link href={`/vendors/${product.vendorId}`} className="font-semibold text-[#007cc2] hover:underline">{product.vendorName}</Link></> : " · Sportinuity item"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {product.status !== "published" && <button onClick={() => setStatus("published", "Published. It is now visible in the shop.")} className={primaryBtn}>Publish</button>}
+          {product.status === "pending_review" && <button onClick={() => setSendBack(true)} className={ghostBtn}>Send back with a note</button>}
+          {product.status !== "published" && <button onClick={() => setStatus("published", product.status === "pending_review" ? "Approved and published. The seller has been told." : "Published. It is now visible in the shop.")} className={primaryBtn}>{product.status === "pending_review" ? "Approve and publish" : "Publish"}</button>}
           {product.status === "published" && <button onClick={() => setStatus("draft", "Unpublished. It is hidden from the shop.")} className={ghostBtn}>Unpublish</button>}
           {product.status !== "archived" && <button onClick={() => setStatus("archived", "Archived.")} className={ghostBtn}>Archive</button>}
           {product.status === "archived" && <button onClick={() => setStatus("draft", "Restored as a draft.")} className={ghostBtn}>Restore</button>}
@@ -73,6 +78,14 @@ export default function ProductPage() {
       </header>
       <ErrorNote message={error} />
       <Notice message={notice} />
+      {product.status === "pending_review" && (
+        <p className="rounded-xl border border-[#f1dfae] bg-[#fff9e8] px-4 py-3 text-sm text-[#7a5200]">
+          <strong>{product.vendorName ?? "A seller"}</strong> submitted this product for review. Check the photos, price and description, then approve it or send it back with a note.
+        </p>
+      )}
+      {product.status === "draft" && product.reviewNote && (
+        <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600"><strong>Sent back with this note:</strong> {product.reviewNote}</p>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="space-y-5 lg:col-span-2">
@@ -113,7 +126,7 @@ export default function ProductPage() {
               <button onClick={() => setEditing((v) => !v)} className="text-sm font-semibold text-[#007cc2] hover:underline">{editing ? "Cancel" : "Edit"}</button>
             </div>
             {editing ? (
-              <ProductForm product={product} categories={categories} submitLabel="Save changes"
+              <ProductForm product={product} categories={categories} vendors={vendors} submitLabel="Save changes"
                 onSubmit={async (b) => { setP(await shopApi.updateProduct(product.id, b)); setEditing(false); setNotice("Saved."); }} />
             ) : (
               <dl className="space-y-3 text-sm">
@@ -137,6 +150,18 @@ export default function ProductPage() {
             setVariantModal(null);
             setNotice("Variant saved.");
           }} />
+      )}
+      {sendBack && (
+        <Modal title="Send back to the seller" onClose={() => setSendBack(false)}>
+          <div className="space-y-4">
+            <label className="block text-sm font-semibold">What needs changing?<textarea value={backNote} onChange={(e) => setBackNote(e.target.value)} rows={4} maxLength={1000} className={areaCls} placeholder="e.g. The photo is too dark" /></label>
+            <p className="text-xs text-slate-500">The seller gets this by email and sees it on the product.</p>
+            <div className="flex gap-2">
+              <button className={primaryBtn} disabled={backNote.trim().length < 3} onClick={async () => { await setStatus("draft", "Sent back to the seller.", backNote.trim()); setSendBack(false); setBackNote(""); }}>Send back</button>
+              <button className={ghostBtn} onClick={() => setSendBack(false)}>Cancel</button>
+            </div>
+          </div>
+        </Modal>
       )}
       {stockFor && <StockModal variant={stockFor} onClose={() => setStockFor(null)} onDone={(np) => { setP(np); setStockFor(null); setNotice("Stock updated."); }} />}
     </div>

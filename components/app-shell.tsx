@@ -3,14 +3,18 @@
 import { ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertTriangle, LayoutDashboard, LogOut, Menu, Package, ShieldCheck, Tags, Warehouse, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Banknote, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, ShoppingBag, Store, Tags, Warehouse, X, type LucideIcon } from "lucide-react";
 import { shopApi, signOut, type StaffUser } from "@/lib/api";
 
 const NAV: { label: string; href: string; icon: LucideIcon; title: string; managerOnly?: boolean }[] = [
   { label: "Overview", href: "/", icon: LayoutDashboard, title: "Shop overview" },
+  { label: "Orders", href: "/orders", icon: ShoppingBag, title: "Orders" },
   { label: "Products", href: "/products", icon: Package, title: "Products" },
+  { label: "Sellers", href: "/vendors", icon: Store, title: "Sellers" },
+  { label: "Payouts", href: "/payouts", icon: Banknote, title: "Seller payouts" },
   { label: "Categories", href: "/categories", icon: Tags, title: "Categories" },
   { label: "Stock", href: "/stock", icon: Warehouse, title: "Stock" },
+  { label: "Settings", href: "/settings", icon: Settings, title: "Delivery & pickup" },
   { label: "Staff", href: "/staff", icon: ShieldCheck, title: "Shop staff", managerOnly: true },
 ];
 
@@ -21,17 +25,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [user, setUser] = useState<StaffUser | null>(null);
   const [lowCount, setLowCount] = useState(0);
+  const [todo, setTodo] = useState({ orders: 0, vendors: 0, products: 0 });
 
   useEffect(() => {
     shopApi.me().then(setUser).catch(() => {});
   }, []);
   useEffect(() => {
     shopApi.lowStock().then((l) => setLowCount(l.length)).catch(() => {});
+    Promise.all([shopApi.orders({ limit: 1 }), shopApi.reviewSummary()])
+      .then(([o, r]) => setTodo({ orders: (o.counts.pending ?? 0) + (o.counts.paid ?? 0), vendors: r.pendingVendors, products: r.pendingProducts }))
+      .catch(() => {});
   }, [pathname]);
   useEffect(() => setOpen(false), [pathname]);
 
+  const badge = (href: string) => (href === "/stock" ? lowCount : href === "/orders" ? todo.orders : href === "/vendors" ? todo.vendors : href === "/products" ? todo.products : 0);
   const items = NAV.filter((n) => !n.managerOnly || user?.role === "manager");
-  const title = pathname.startsWith("/products/") ? "Product" : (items.find((n) => isActive(pathname, n.href))?.title ?? "Shop manager");
+  const title = pathname.startsWith("/products/") ? "Product" : pathname.startsWith("/orders/") ? "Order" : pathname.startsWith("/vendors/") ? "Seller" : (items.find((n) => isActive(pathname, n.href))?.title ?? "Shop manager");
 
   return (
     <div className="min-h-dvh bg-[#f7f9fb] text-[#0a0b0d]">
@@ -52,7 +61,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${active ? "bg-[#e8f4fb] text-[#007cc2]" : "text-slate-600 hover:bg-slate-50"}`}>
                 <Icon className="size-[18px]" />
                 {label}
-                {href === "/stock" && lowCount > 0 && <span className="ml-auto rounded-full bg-[#fff4dc] px-2 py-0.5 text-[10px] font-bold text-[#a36a00]">{lowCount}</span>}
+                {badge(href) > 0 && <span className="ml-auto rounded-full bg-[#fff4dc] px-2 py-0.5 text-[10px] font-bold text-[#a36a00]">{badge(href)}</span>}
               </Link>
             );
           })}

@@ -10,7 +10,53 @@ export class ApiError extends Error {
 }
 
 export type StaffUser = { id: string; email: string; name: string; role: "shop_manager" | "manager" };
-export type ProductStatus = "draft" | "published" | "archived";
+export type ProductStatus = "draft" | "pending_review" | "published" | "archived";
+
+export type VendorStatus = "pending" | "approved" | "suspended" | "rejected";
+export type OrderStatus = "pending" | "paid" | "shipped" | "completed" | "cancelled";
+export type ShipmentStatus = OrderStatus;
+export type Earning = { grossCents: number; commissionBps: number; commissionCents: number; netCents: number; status: "pending" | "payable" | "paid" | "void" };
+export type Shipment = {
+  id: string; reference: string; vendorId: string | null; sellerName: string; status: ShipmentStatus; subtotalCents: number; trackingInfo: string | null;
+  paidAt: string | null; shippedAt: string | null; completedAt: string | null; cancelReason: string | null; earning: Earning | null;
+};
+export type OrderItem = {
+  id: string; productId: string | null; variantId: string | null; productName: string; variantName: string; sku: string; options: Record<string, string>;
+  imageUrl: string | null; unitPriceCents: number; quantity: number; shipmentId: string | null; vendorName: string | null;
+};
+export type OrderInvoice = { number: string; status: "issued" | "paid" | "void"; issuedAt: string; dueDate: string | null; paidAt: string | null; voidedAt: string | null };
+export type OrderEvent = { id: string; action: string; note: string | null; actorName: string | null; createdAt: string };
+export type OrderSummary = {
+  id: string; reference: string; status: OrderStatus; deliveryMethod: "delivery" | "pickup"; contactName: string; contactEmail: string | null; contactPhone: string | null;
+  shipping: { address: string | null; city: string | null; country: string | null; notes: string | null } | null; currency: string;
+  subtotalCents: number; deliveryFeeCents: number; totalCents: number; itemCount: number; notes: string | null; managerNotes: string | null; cancelReason: string | null;
+  trackingInfo: string | null; shippedAt: string | null; completedAt: string | null; invoice: OrderInvoice | null; createdAt: string; updatedAt: string;
+};
+export type Order = OrderSummary & { items: OrderItem[]; shipments: Shipment[]; events: OrderEvent[] };
+export type OrderPatch = Partial<{
+  contactName: string; contactEmail: string | null; contactPhone: string | null; shipAddress: string | null; shipCity: string | null; shipCountry: string | null;
+  shipNotes: string | null; managerNotes: string | null; trackingInfo: string | null;
+}>;
+export type ShopSettings = {
+  currency: string; deliveryEnabled: boolean; deliveryFeeCents: number; freeDeliveryOverCents: number | null; deliveryInfo: string | null;
+  pickupEnabled: boolean; pickupAddress: string | null; pickupInstructions: string | null;
+};
+export type Vendor = {
+  id: string; slug: string; name: string; description: string | null; logoUrl: string | null; contactName: string; contactEmail: string; contactPhone: string | null;
+  country: string | null; city: string | null; address: string | null; websiteUrl: string | null; payoutDetails: string | null; status: VendorStatus; reviewNote: string | null;
+  commissionPercent: number; commissionBps: number; managerNotes: string | null; approvedAt: string | null; createdAt: string;
+  productCount: number; publishedCount: number; reviewCount: number;
+};
+export type LedgerEntry = {
+  id: string; kind: "sale" | "adjustment"; status: "pending" | "payable" | "paid" | "void"; currency: string; grossCents: number; commissionBps: number; commissionCents: number;
+  netCents: number; note: string | null; shipmentReference: string | null; orderReference: string | null; payoutReference: string | null; createdAt: string;
+};
+export type Totals = Record<string, { pendingCents: number; payableCents: number; paidCents: number }>;
+export type Payout = {
+  id: string; reference: string; vendorId: string; vendorName: string; currency: string; amountCents: number; method: string | null; paymentReference: string | null;
+  note: string | null; paidOn: string; status: "paid" | "void"; voidReason: string | null; createdAt: string;
+};
+export type Balance = { vendorId: string; vendorName: string; currency: string; pendingCents: number; payableCents: number; paidCents: number };
 
 export type Category = { id: string; slug: string; name: string; description: string | null; imageUrl: string | null; sortOrder: number; active: boolean; productCount: number };
 export type Variant = {
@@ -21,7 +67,8 @@ export type Variant = {
 export type ProductImage = { id: string; url: string; alt: string | null; sortOrder: number };
 export type ProductListItem = {
   id: string; slug: string; name: string; categoryId: string | null; categoryName: string | null; summary: string | null; description: string | null;
-  brand: string | null; currency: string; status: ProductStatus; featured: boolean; tags: string[]; coverUrl: string | null; variantCount: number;
+  brand: string | null; currency: string; status: ProductStatus;
+  vendorId: string | null; vendorName: string | null; vendorSlug: string | null; vendorStatus: VendorStatus | null; reviewNote: string | null; featured: boolean; tags: string[]; coverUrl: string | null; variantCount: number;
   priceFromCents: number | null; priceToCents: number | null; totalStock: number; lowStockCount: number; createdAt: string; updatedAt: string;
 };
 export type Product = ProductListItem & { images: ProductImage[]; variants: Variant[] };
@@ -66,6 +113,7 @@ const send = (method: string, body?: unknown): RequestInit => ({ method, body: b
 const data = async <T>(p: Promise<{ data: T }>) => (await p).data;
 
 export type ProductInput = {
+  vendorId?: string | null;
   name: string; categoryId: string | null; summary: string | null; description: string | null; brand: string | null;
   currency: string; featured: boolean; tags: string[];
 };
@@ -84,12 +132,12 @@ export const shopApi = {
   updateCategory: (id: string, b: Partial<CategoryInput>) => data<Category>(request(`/categories/${id}`, send("PATCH", b))),
   deleteCategory: (id: string) => request(`/categories/${id}`, send("DELETE")),
 
-  products: (p: { status?: string; categoryId?: string; q?: string; lowStock?: boolean } = {}) =>
+  products: (p: { status?: string; categoryId?: string; q?: string; lowStock?: boolean; vendorId?: string } = {}) =>
     request<{ data: ProductListItem[]; counts: Partial<Record<ProductStatus, number>> }>(`/products${qs({ ...p, lowStock: p.lowStock ? "1" : "" })}`),
   product: (id: string) => data<Product>(request(`/products/${id}`)),
   createProduct: (b: ProductInput & { variants?: VariantInput[] }) => data<Product>(request("/products", send("POST", b))),
   updateProduct: (id: string, b: Partial<ProductInput>) => data<Product>(request(`/products/${id}`, send("PATCH", b))),
-  setStatus: (id: string, status: ProductStatus) => data<Product>(request(`/products/${id}/status`, send("POST", { status }))),
+  setStatus: (id: string, status: Exclude<ProductStatus, "pending_review">, note?: string | null) => data<Product>(request(`/products/${id}/status`, send("POST", { status, note: note ?? null }))),
   deleteProduct: (id: string) => request(`/products/${id}`, send("DELETE")),
 
   addVariant: (id: string, b: VariantInput) => data<Product>(request(`/products/${id}/variants`, send("POST", b))),
@@ -107,4 +155,40 @@ export const shopApi = {
   staff: () => data<Staff[]>(request("/staff")),
   createStaff: (b: { name: string; email: string; password: string }) => data<Staff>(request("/staff", send("POST", b))),
   updateStaff: (id: string, b: { status?: "active" | "disabled"; password?: string }) => data<Staff>(request(`/staff/${id}`, send("PATCH", b))),
+
+  reviewSummary: () => data<{ pendingVendors: number; pendingProducts: number }>(request("/review/summary")),
+
+  orders: (p: { status?: string; q?: string; vendorId?: string; deliveryMethod?: string; limit?: number; offset?: number } = {}) =>
+    request<{ data: OrderSummary[]; total: number; counts: Partial<Record<OrderStatus, number>> }>(`/orders${qs(p)}`),
+  order: (id: string) => data<Order>(request(`/orders/${id}`)),
+  updateOrder: (id: string, b: OrderPatch) => data<Order>(request(`/orders/${id}`, send("PATCH", b))),
+  setOrderStatus: (id: string, b: { status: Exclude<OrderStatus, "pending">; reason?: string | null; trackingInfo?: string | null }) => data<Order>(request(`/orders/${id}/status`, send("POST", b))),
+  setShipmentStatus: (id: string, sid: string, b: { status: Exclude<ShipmentStatus, "pending">; reason?: string | null; trackingInfo?: string | null }) =>
+    data<Order>(request(`/orders/${id}/shipments/${sid}/status`, send("POST", b))),
+  issueInvoice: (id: string, dueDate?: string | null) => data<Order>(request(`/orders/${id}/invoice`, send("POST", { dueDate: dueDate || null }))),
+  invoicePaid: (id: string) => data<Order>(request(`/orders/${id}/invoice/paid`, send("POST", {}))),
+  invoiceUnpaid: (id: string) => data<Order>(request(`/orders/${id}/invoice/unpaid`, send("POST", {}))),
+  invoicePdf: async (id: string) => {
+    const token = getToken();
+    const r = await fetch(`${API_URL}/api/shop/admin/orders/${id}/invoice.pdf`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).message || "Couldn't open the invoice", r.status);
+    return r.blob();
+  },
+
+  settings: () => data<ShopSettings>(request("/settings")),
+  saveSettings: (b: ShopSettings) => data<ShopSettings>(request("/settings", send("PUT", b))),
+
+  vendors: (p: { status?: string; q?: string } = {}) => request<{ data: Vendor[]; counts: Partial<Record<VendorStatus, number>> }>(`/vendors${qs(p)}`),
+  vendor: (id: string) => data<Vendor>(request(`/vendors/${id}`)),
+  createVendor: (b: { businessName: string; contactName: string; email: string; password: string; phone?: string | null; commissionPercent?: number }) => data<Vendor>(request("/vendors", send("POST", b))),
+  updateVendor: (id: string, b: Partial<{ name: string; description: string | null; contactPhone: string | null; country: string | null; city: string | null; address: string | null; websiteUrl: string | null; payoutDetails: string | null; managerNotes: string | null; commissionPercent: number }>) =>
+    data<Vendor>(request(`/vendors/${id}`, send("PATCH", b))),
+  vendorAction: (id: string, action: "approve" | "reject" | "suspend" | "reinstate", note?: string | null) => data<Vendor>(request(`/vendors/${id}/status`, send("POST", { action, note: note ?? null }))),
+  ledger: (id: string) => request<{ data: LedgerEntry[]; totals: Totals; payouts: Payout[] }>(`/vendors/${id}/ledger`),
+  adjust: (id: string, b: { amountCents: number; currency: string; note: string }) => request(`/vendors/${id}/adjustments`, send("POST", b)),
+  createPayout: (id: string, b: { entryIds?: string[]; currency?: string; method?: string | null; paymentReference?: string | null; note?: string | null; paidOn?: string | null }) =>
+    data<Payout>(request(`/vendors/${id}/payouts`, send("POST", b))),
+  balances: () => data<Balance[]>(request("/payouts/balances")),
+  payouts: (vendorId?: string) => data<Payout[]>(request(`/payouts${qs({ vendorId })}`)),
+  voidPayout: (pid: string, reason: string) => data<Payout>(request(`/payouts/${pid}/void`, send("POST", { reason }))),
 };
